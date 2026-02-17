@@ -2,13 +2,16 @@
 
 Serverless application to ingest RDS audit logs from RDS to S3.
 
+Supports **MySQL** and **MariaDB** RDS instances.
+
 This application uses the following AWS resources:
-* DynamoDB for storing timestamps
-* Lambda for running the code
+* DynamoDB for storing timestamps (encrypted at rest with SSE)
+* Lambda for running the code (with X-Ray tracing and reserved concurrency)
 * S3 for storing the log data (not part of the application, must be provided as input)
+* Optional KMS encryption for S3 uploads
 
 An instance of the application has to be set up for each database you want to get audit logs for.
-Each Lambda function is called periodically by Cloudwatch events.
+Each Lambda function is called periodically by CloudWatch events.
 
 The ingestion process is as follows:
 1. Get latest timestamp (timestamp of latest processed log file) from DynamoDB
@@ -20,6 +23,21 @@ The ingestion process is as follows:
 7. Write log data to S3 (using the timestamp and the date as part of the key -> "Athena layout")
 8. Save timestamp in DynamoDB
 9. Continue at 2.
+
+## Parameters
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `Name` | Name to use for created AWS resources | (required) |
+| `BucketName` | Name of the S3 bucket where logs should be stored | (required) |
+| `RdsInstanceIdentifier` | DB identifier of the RDS instance to get logs from | (required) |
+| `KmsKeyArn` | ARN of the KMS key used for S3 encryption (optional) | `""` |
+| `LambdaDebug` | Whether to enable debug logs in the Lambda function | `false` |
+| `LambdaMemorySize` | Memory for the Lambda function in MB (128-10240) | `512` |
+| `LambdaTimeout` | Timeout of the Lambda function in seconds | `900` |
+| `LambdaTriggerRate` | Rate for triggering the Lambda function in minutes | `15` |
+| `LambdaLogRetention` | Number of days to retain Lambda function logs | `30` |
+| `LambdaReservedConcurrency` | Reserved concurrent executions for the Lambda function (1-10) | `1` |
 
 ## Database setup
 
@@ -42,11 +60,13 @@ resource "aws_cloudformation_stack" "rds-audit-logs" {
   template_body = file("${path.module}/cf_template.yaml")
 
   parameters = {
-    Name                 = "rds-audit-logs-${local.rds_instance_identifier}"
-    BucketName            = aws_s3_bucket.rds_audit_logs.id
-    RdsInstanceIdentifier = local.rds_instance_identifier
-    SarApplication        = local.sar_application
-    SarApplicationVersion = local.sar_application_version
+    Name                    = "rds-audit-logs-${local.rds_instance_identifier}"
+    BucketName              = aws_s3_bucket.rds_audit_logs.id
+    RdsInstanceIdentifier   = local.rds_instance_identifier
+    SarApplication          = local.sar_application
+    SarApplicationVersion   = local.sar_application_version
+    KmsKeyArn               = ""  # Optional: ARN of KMS key for S3 encryption
+    LambdaReservedConcurrency = 1
   }
 
   capabilities = ["CAPABILITY_AUTO_EXPAND", "CAPABILITY_IAM"]
@@ -129,7 +149,7 @@ Resources:
 
 ### Requirements
 * python3
-* go 1.14
+* go 1.22+
 
 ### Running the unit tests
 
