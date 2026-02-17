@@ -22,13 +22,13 @@ func (m *mockS3Uploader) Upload(input *s3manager.UploadInput, _ ...func(uploader
 }
 
 const (
-	TestBucketName            = "my-bucket"
-	TestS3Prefix              = "my-rds-instance/audit-logs"
+	TestBucketName = "my-bucket"
+	TestS3Prefix   = "my-rds-instance/audit-logs"
 )
 
 func TestWriteLogEntry(t *testing.T) {
 	s3Uploader := new(mockS3Uploader)
-	client := NewS3Writer(s3Uploader, TestBucketName, TestS3Prefix)
+	client := NewS3Writer(s3Uploader, TestBucketName, TestS3Prefix, "")
 
 	expectedS3Input := mock.MatchedBy(func(i *s3manager.UploadInput) bool {
 		return *i.Bucket == TestBucketName && *i.Key == fmt.Sprintf("%s/year=2020/month=07/day=13/hour=14/1595494263000.log", TestS3Prefix)

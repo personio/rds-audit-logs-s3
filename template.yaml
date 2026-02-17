@@ -33,7 +33,7 @@ Parameters:
     Description: DB identifier of the RDS instance to get logs from
   LambdaDebug:
     Type: String
-    Description: Wether to enable debug logs in the Lambda function
+    Description: Whether to enable debug logs in the Lambda function
     Default: false
     AllowedValues:
       - true
@@ -41,9 +41,9 @@ Parameters:
   LambdaMemorySize:
     Type: Number
     Description: Memory for the Lambda function in MB
-    Default: 3008
+    Default: 512
     MinValue: 128
-    MaxValue: 3008
+    MaxValue: 10240
   LambdaTimeout:
     Type: Number
     Description: Timeout of the Lambda function in seconds
@@ -74,6 +74,12 @@ Parameters:
       - 731
       - 1827
       - 3653
+  LambdaReservedConcurrency:
+    Type: Number
+    Description: Reserved concurrent executions for the Lambda function
+    Default: 1
+    MinValue: 1
+    MaxValue: 10
 
 Globals:
   Function:
@@ -96,6 +102,11 @@ Resources:
       Handler: bootstrap
       MemorySize: !Ref LambdaMemorySize
       Timeout: !Ref LambdaTimeout
+      ReservedConcurrentExecutions: !Ref LambdaReservedConcurrency
+      Tracing: Active
+      Tags:
+        Application: rds-audit-logs-s3
+        ManagedBy: SAM
       Events:
         TriggerEvent:
           Type: Schedule
@@ -109,9 +120,15 @@ Resources:
           S3_BUCKET_NAME: !Ref BucketName
           DYNAMODB_TABLE_NAME: !Ref DynamoDBTable
           DEBUG: !Ref LambdaDebug
+          KMS_KEY_ARN: !If [ KmsKeyProvided, !Ref KmsKeyArn, !Ref "AWS::NoValue" ]
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref DynamoDBTable
+        - Statement:
+            - Sid: DynamoDBAccess
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt DynamoDBTable.Arn
         - S3WritePolicy:
             BucketName: !Ref BucketName
         - Statement:
@@ -147,6 +164,11 @@ Resources:
         Name: id
         Type: String
       TableName: !Ref Name
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        Application: rds-audit-logs-s3
+        ManagedBy: SAM
 
 Outputs:
   LambdaFunctionArn:

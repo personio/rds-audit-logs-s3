@@ -2,25 +2,28 @@ package s3writer
 
 import (
 	"fmt"
+	"io"
+
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/service/s3/s3manager"
 	"github.com/aws/aws-sdk-go/service/s3/s3manager/s3manageriface"
 	log "github.com/sirupsen/logrus"
 	"rdsauditlogss3/internal/entity"
-	"io"
 )
 
 type s3Writer struct {
 	uploader   s3manageriface.UploaderAPI
 	bucketName string
 	s3Prefix   string
+	kmsKeyArn  string
 }
 
-func NewS3Writer(uploader s3manageriface.UploaderAPI, bucketName string, s3Prefix string) Writer {
+func NewS3Writer(uploader s3manageriface.UploaderAPI, bucketName string, s3Prefix string, kmsKeyArn string) Writer {
 	return &s3Writer{
 		uploader:   uploader,
 		bucketName: bucketName,
 		s3Prefix:   s3Prefix,
+		kmsKeyArn:  kmsKeyArn,
 	}
 }
 
@@ -29,20 +32,26 @@ func (s *s3Writer) WriteLogEntry(data entity.LogEntry) error {
 
 	err := s.upload(key, data.LogLine)
 	if err != nil {
-		return fmt.Errorf("could not upload file to S3: %v", err)
+		return fmt.Errorf("could not upload file to S3: %w", err)
 	}
 	return nil
 }
 
 func (s *s3Writer) upload(key string, data io.Reader) error {
-	// Upload the file to S3.
-	_, err := s.uploader.Upload(&s3manager.UploadInput{
+	input := &s3manager.UploadInput{
 		Bucket: aws.String(s.bucketName),
 		Key:    aws.String(key),
 		Body:   data,
-	})
+	}
+
+	if s.kmsKeyArn != "" {
+		input.ServerSideEncryption = aws.String("aws:kms")
+		input.SSEKMSKeyId = aws.String(s.kmsKeyArn)
+	}
+
+	_, err := s.uploader.Upload(input)
 	if err != nil {
-		return fmt.Errorf("failed to upload file, %v", err)
+		return fmt.Errorf("failed to upload file: %w", err)
 	}
 	log.WithField("key", key).Info("File uploaded to S3")
 

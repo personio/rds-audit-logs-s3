@@ -18,12 +18,14 @@ import (
 
 const maxRetries = 5
 
+var rotatedFilePattern = regexp.MustCompile(`\.log\.\d+$`)
+
 // LogFile wraps the returned structure from AWS
 // "Size": 2196,
 // "LogFileName": "slowquery/mysql-slowquery.log.7",
 // "LastWritten": 1474959300000
 type LogFile struct {
-	Size            int64 // in bytes?
+	Size            int64 // in bytes
 	LogFileName     string
 	LastWritten     int64 // arrives as msec since epoch
 	LastWrittenTime time.Time
@@ -35,15 +37,10 @@ func (l *LogFile) String() string {
 }
 
 func (l *LogFile) IsRotatedFile() bool {
-	matched, err := regexp.Match(`\.log\.\d+$`, []byte(l.LogFileName))
-	if err != nil {
-		log.Warnf("Error matching log file: %v", err)
-		return false
-	}
-	return matched
+	return rotatedFilePattern.MatchString(l.LogFileName)
 }
 
-// RdsLogCollectorOld contains handles to the provided LogCollectorOptions + aws.RDS struct
+// RdsLogCollector contains handles to the provided LogCollectorOptions + aws.RDS struct
 type RdsLogCollector struct {
 	rds                rdsiface.RDSAPI
 	region             string
@@ -76,16 +73,16 @@ func (c *RdsLogCollector) ValidateAndPrepareRDSInstance() error {
 	})
 
 	if err != nil {
-		return fmt.Errorf("could not describe db instance: %v", err)
+		return fmt.Errorf("could not describe db instance: %w", err)
 	}
 
 	if len(output.DBInstances) == 0 {
-		return fmt.Errorf("could not find db instance: %v", c.instanceIdentifier)
+		return fmt.Errorf("could not find db instance: %s", c.instanceIdentifier)
 	}
 
 	err = c.setRdsInstanceDBType(output.DBInstances[0])
 	if err != nil {
-		return fmt.Errorf("could not set db instance type: %v", err)
+		return fmt.Errorf("could not set db instance type: %w", err)
 	}
 
 	return nil
@@ -95,7 +92,7 @@ func (c *RdsLogCollector) getLogs(logFileTimestamp int64, retries int) (io.Reade
 	currentLogFile, err := c.getCurrentLogFileNewerThanTimestamp(logFileTimestamp)
 
 	if err != nil {
-		return nil, false, 0, fmt.Errorf("could not get current log file: %v", err)
+		return nil, false, 0, fmt.Errorf("could not get current log file: %w", err)
 	}
 	if currentLogFile == nil {
 		// No newer logs are available
@@ -106,16 +103,16 @@ func (c *RdsLogCollector) getLogs(logFileTimestamp int64, retries int) (io.Reade
 
 	resp, err := c.downloadLogFile(*currentLogFile)
 	if err != nil {
-		return nil, false, 0, fmt.Errorf("could not get log data: %v", err)
+		return nil, false, 0, fmt.Errorf("could not get log data: %w", err)
 	}
 	defer resp.Close()
 
 	// Check if file was not rotated in the meantime
 	newCurrentLogFile, err := c.getCurrentLogFileNewerThanTimestamp(logFileTimestamp)
 	if err != nil {
-		return nil, false, 0, fmt.Errorf("could not get current log file: %v", err)
+		return nil, false, 0, fmt.Errorf("could not get current log file: %w", err)
 	}
-	if newCurrentLogFile.LogFileName != currentLogFile.LogFileName {
+	if newCurrentLogFile == nil || newCurrentLogFile.LogFileName != currentLogFile.LogFileName {
 		// File was rotated in the meantime -> retry it
 		if retries >= 1 {
 			return c.getLogs(logFileTimestamp, retries-1)
@@ -123,7 +120,6 @@ func (c *RdsLogCollector) getLogs(logFileTimestamp int64, retries int) (io.Reade
 		return nil, false, 0, fmt.Errorf("file was rotated when getting the logs")
 	}
 
-	//_, err = io.Copy(buf, resp)
 	buf := new(bytes.Buffer)
 	_, err = buf.ReadFrom(resp)
 	if err != nil {
@@ -132,7 +128,7 @@ func (c *RdsLogCollector) getLogs(logFileTimestamp int64, retries int) (io.Reade
 			time.Sleep(1 * time.Second)
 			return c.getLogs(logFileTimestamp, retries-1)
 		}
-		return nil, false, 0, fmt.Errorf("could not read response from log data: %v", err)
+		return nil, false, 0, fmt.Errorf("could not read response from log data: %w", err)
 	}
 
 	return buf, true, currentLogFile.LastWritten, nil
@@ -140,7 +136,7 @@ func (c *RdsLogCollector) getLogs(logFileTimestamp int64, retries int) (io.Reade
 
 // downloadLogFile will download a full RDS log at once from the AWS
 // REST API Endpoint that is not available through the Go SDK.
-// It will return an absolute string path to the file.
+// It will return an io.ReadCloser for the response body.
 func (c *RdsLogCollector) downloadLogFile(currentLogFile LogFile) (io.ReadCloser, error) {
 	client := c.httpClient
 	host := fmt.Sprintf("https://rds.%s.amazonaws.com", c.region)
@@ -151,7 +147,6 @@ func (c *RdsLogCollector) downloadLogFile(currentLogFile LogFile) (io.ReadCloser
 	}
 
 	req.URL.Path = fmt.Sprintf("/v13/downloadCompleteLogFile/%s/%s", c.instanceIdentifier, currentLogFile.LogFileName)
-	req.Close = true
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -159,22 +154,24 @@ func (c *RdsLogCollector) downloadLogFile(currentLogFile LogFile) (io.ReadCloser
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
 		return nil, fmt.Errorf("could not download log file %s, status code is %d", currentLogFile.LogFileName, resp.StatusCode)
 	}
 
-	fmt.Printf("Download request completed with status: %d > %s \n", resp.StatusCode, req.URL.Path)
-
-	//defer resp.Body.Close()
+	log.Infof("Download request completed with status: %d > %s", resp.StatusCode, req.URL.Path)
 
 	return resp.Body, nil
 }
 
 func (c *RdsLogCollector) setRdsInstanceDBType(instance *rds.DBInstance) error {
+	if instance.Engine == nil {
+		return fmt.Errorf("engine is nil for instance %s", c.instanceIdentifier)
+	}
 	engine := *instance.Engine
 
 	var dbType string
 	switch engine {
-	case "mariadb":
+	case "mysql", "mariadb":
 		dbType = "mysql"
 	case "postgres":
 		dbType = "postgres"
@@ -189,7 +186,7 @@ func (c *RdsLogCollector) setRdsInstanceDBType(instance *rds.DBInstance) error {
 func (c *RdsLogCollector) getCurrentLogFileNewerThanTimestamp(logFileTimestamp int64) (*LogFile, error) {
 	logFiles, err := c.getLogFiles(maxRetries)
 	if err != nil {
-		return nil, fmt.Errorf("cannot get log files: %v", err)
+		return nil, fmt.Errorf("cannot get log files: %w", err)
 	}
 
 	return findLogFileNewerThanTimestamp(logFiles, logFileTimestamp)
@@ -202,8 +199,11 @@ func (c *RdsLogCollector) getLogFiles(retries int) ([]LogFile, error) {
 	err := c.rds.DescribeDBLogFilesPages(&rds.DescribeDBLogFilesInput{
 		DBInstanceIdentifier: &c.instanceIdentifier,
 	}, func(output *rds.DescribeDBLogFilesOutput, lastPage bool) bool {
-		// assign go timestamp from msec epoch time, rebuild as a list
 		for _, lf := range output.DescribeDBLogFiles {
+			if lf.LastWritten == nil || lf.LogFileName == nil || lf.Size == nil {
+				log.Warnf("Skipping log file entry with nil fields")
+				continue
+			}
 			logFiles = append(logFiles, LogFile{
 				LastWritten:     *lf.LastWritten,
 				LastWrittenTime: time.Unix(*lf.LastWritten/1000, 0),
@@ -212,10 +212,10 @@ func (c *RdsLogCollector) getLogFiles(retries int) ([]LogFile, error) {
 			})
 		}
 
-		return lastPage
+		return true
 	})
 	if err != nil {
-		return nil, fmt.Errorf("error getting db log files: %v", err)
+		return nil, fmt.Errorf("error getting db log files: %w", err)
 	}
 
 	var matchingLogFiles []LogFile
@@ -224,15 +224,13 @@ func (c *RdsLogCollector) getLogFiles(retries int) ([]LogFile, error) {
 			matchingLogFiles = append(matchingLogFiles, lf)
 		}
 	}
-	// matchingLogFiles now contains a list of eligible log files,
-	// eg slow.log, slow.log.1, slow.log.2, etc.
 
 	if len(matchingLogFiles) == 0 {
 		// sometimes the API returns empty results. Handle that with a retry to make sure it's really empty
 		if retries >= 1 {
 			return c.getLogFiles(retries - 1)
 		}
-		return nil, fmt.Errorf("No log file with the given prefix found. Number of log files: %v", len(logFiles))
+		return nil, fmt.Errorf("no log file with the given prefix found, number of log files: %d", len(logFiles))
 	}
 
 	return matchingLogFiles, nil

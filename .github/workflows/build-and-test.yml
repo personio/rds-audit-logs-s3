@@ -10,23 +10,29 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: lambda/go.mod
       - name: build
         run: make build
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: lambda/go.mod
       - name: test
         run: make test
   cfn-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
       - name: cfn-lint

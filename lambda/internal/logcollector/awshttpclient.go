@@ -21,9 +21,11 @@ type AWSHttpClient struct {
 func NewAWSHttpClient(sess *session.Session) *AWSHttpClient {
 
 	return &AWSHttpClient{
-		httpClient: &http.Client{},
-		signer:     v4.NewSigner(sess.Config.Credentials),
-		region:     *sess.Config.Region,
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+		},
+		signer: v4.NewSigner(sess.Config.Credentials),
+		region: *sess.Config.Region,
 	}
 }
 

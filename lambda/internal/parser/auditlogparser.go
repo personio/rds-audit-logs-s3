@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	"rdsauditlogss3/internal/entity"
 	"io"
 	"strings"
 	"time"
+
+	"rdsauditlogss3/internal/entity"
 )
+
+const maxScannerBufferSize = 1024 * 1024 // 1MB
 
 type AuditLogParser struct {
 }
@@ -22,13 +25,15 @@ func (p *AuditLogParser) ParseEntries(data io.Reader, logFileTimestamp int64) ([
 	var currentEntry *entity.LogEntry
 
 	scanner := bufio.NewScanner(data)
+	scanner.Buffer(make([]byte, maxScannerBufferSize), maxScannerBufferSize)
+
 	for scanner.Scan() {
 		txt := scanner.Text()
 		if txt == "" {
 			continue
 		}
 
-		record := strings.Split(txt,",")
+		record := strings.Split(txt, ",")
 
 		if len(record) < 2 {
 			return nil, fmt.Errorf("could not parse data")
@@ -36,7 +41,7 @@ func (p *AuditLogParser) ParseEntries(data io.Reader, logFileTimestamp int64) ([
 
 		ts, err := time.Parse("20060102 15:04:05", record[0])
 		if err != nil {
-			return nil, fmt.Errorf("could not parse time: %v", err)
+			return nil, fmt.Errorf("could not parse time: %w", err)
 		}
 
 		newTS := entity.LogEntryTimestamp{
@@ -63,7 +68,9 @@ func (p *AuditLogParser) ParseEntries(data io.Reader, logFileTimestamp int64) ([
 		currentEntry.LogLine.WriteString("\n")
 	}
 
-	entries = append(entries, currentEntry)
+	if currentEntry != nil {
+		entries = append(entries, currentEntry)
+	}
 
 	return entries, nil
 }

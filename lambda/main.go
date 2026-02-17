@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/aws/aws-lambda-go/lambda"
@@ -25,6 +26,7 @@ type HandlerConfig struct {
 	DynamoDbTableName     string `envconfig:"DYNAMODB_TABLE_NAME" required:"true" desc:"DynamoDb table name"`
 	AwsRegion             string `envconfig:"AWS_REGION" required:"true" desc:"AWS region"`
 	Debug                 bool   `envconfig:"DEBUG" required:"true" desc:"Enable debug mode."`
+	KmsKeyArn             string `envconfig:"KMS_KEY_ARN" desc:"ARN of the KMS key for S3 encryption"`
 }
 
 type lambdaHandler struct {
@@ -32,11 +34,11 @@ type lambdaHandler struct {
 }
 
 // Handler is the handler registered as the lambda function handler
-func (lh *lambdaHandler) Handler() error {
-	err := lh.processor.Process()
+func (lh *lambdaHandler) Handler(ctx context.Context) error {
+	err := lh.processor.Process(ctx)
 	if err != nil {
 		log.WithError(err).Errorf("Error in Lambda function")
-		return fmt.Errorf("error in Lambda function")
+		return fmt.Errorf("error in Lambda function: %w", err)
 	}
 	return nil
 }
@@ -56,7 +58,10 @@ func main() {
 	sessionConfig := &aws.Config{
 		Region: aws.String(c.AwsRegion),
 	}
-	sess := session.New(sessionConfig)
+	sess, err := session.NewSession(sessionConfig)
+	if err != nil {
+		log.WithError(err).Fatal("Error creating AWS session")
+	}
 
 	// Create & start lambda handler
 	lh := &lambdaHandler{
@@ -76,6 +81,7 @@ func main() {
 				s3manager.NewUploader(sess),
 				c.S3BucketName,
 				fmt.Sprintf("%s/%s", c.RdsInstanceIdentifier, "audit-logs"),
+				c.KmsKeyArn,
 			),
 			parser.NewAuditLogParser(),
 			c.RdsInstanceIdentifier,

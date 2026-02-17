@@ -36,7 +36,7 @@ func (db *DatabaseDynamo) StoreCheckpoint(record *entity.CheckpointRecord) error
 		Id:               record.Id,
 	})
 	if err != nil {
-		return fmt.Errorf("failed DynamoDB marshal Record: %v", err)
+		return fmt.Errorf("failed DynamoDB marshal Record: %w", err)
 	}
 
 	putItemInput := &dynamodb.PutItemInput{
@@ -46,7 +46,7 @@ func (db *DatabaseDynamo) StoreCheckpoint(record *entity.CheckpointRecord) error
 
 	_, err = db.client.PutItem(putItemInput)
 	if err != nil {
-		return fmt.Errorf("failed to save checkpoint to dynamodb: %v", err)
+		return fmt.Errorf("failed to save checkpoint to dynamodb: %w", err)
 	}
 
 	return nil
@@ -61,7 +61,7 @@ func (db *DatabaseDynamo) GetCheckpoint(id string) (*entity.CheckpointRecord, er
 		TableName: aws.String(db.tableName),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("error getting checkpoint from DynamoDB: %v", err)
+		return nil, fmt.Errorf("error getting checkpoint from DynamoDB: %w", err)
 	}
 
 	if out.Item == nil {
@@ -71,7 +71,7 @@ func (db *DatabaseDynamo) GetCheckpoint(id string) (*entity.CheckpointRecord, er
 	var record dynamoDBCheckpointRecord
 	err = dynamodbattribute.UnmarshalMap(out.Item, &record)
 	if err != nil {
-		return nil, fmt.Errorf("error unmarshalling record from DynamoDB: %v", err)
+		return nil, fmt.Errorf("error unmarshalling record from DynamoDB: %w", err)
 	}
 
 	return &entity.CheckpointRecord{

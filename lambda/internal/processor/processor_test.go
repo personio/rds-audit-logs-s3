@@ -1,7 +1,12 @@
 package processor
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"strings"
+	"testing"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"rdsauditlogss3/internal/database"
@@ -9,9 +14,6 @@ import (
 	"rdsauditlogss3/internal/logcollector"
 	parser "rdsauditlogss3/internal/parser"
 	"rdsauditlogss3/internal/s3writer"
-	"io"
-	"strings"
-	"testing"
 )
 
 const (
@@ -92,7 +94,7 @@ func TestProcessOneLogCallback(t *testing.T) {
 	w.On("WriteLogEntry", expectedWriteLogEntryInput).Return(nil)
 
 	processor := NewProcessor(db, lc, w, p, TestRdsInstanceIdentifier)
-	err := processor.Process()
+	err := processor.Process(context.Background())
 	assert.NoError(t, err)
 
 	db.AssertExpectations(t)
@@ -132,10 +134,9 @@ func TestProcessMultiLogCallback(t *testing.T) {
 	}).Return(nil)
 
 	lc.On("ValidateAndPrepareRDSInstance").Return(nil)
-	lc.On("GetLogs", logFileTimestamp1).Return(strings.NewReader(fmt.Sprintf("%s\n%s",logLine1,logLine2)), true, logFileTimestamp2, nil).Once()
+	lc.On("GetLogs", logFileTimestamp1).Return(strings.NewReader(fmt.Sprintf("%s\n%s", logLine1, logLine2)), true, logFileTimestamp2, nil).Once()
 	lc.On("GetLogs", logFileTimestamp2).Return(strings.NewReader(logLine3), true, logFileTimestamp3, nil).Once()
 	lc.On("GetLogs", logFileTimestamp3).Return(nil, false, int64(0), nil).Once()
-
 
 	expectedWriteLogEntryInput := mock.MatchedBy(func(data entity.LogEntry) bool {
 		return data.Timestamp == logLine1Date && data.LogLine.String() == fmt.Sprintf("%s\n", logLine1) && data.LogFileTimestamp == logFileTimestamp2
@@ -151,7 +152,7 @@ func TestProcessMultiLogCallback(t *testing.T) {
 	w.On("WriteLogEntry", expectedWriteLogEntryInput3).Return(nil)
 
 	processor := NewProcessor(db, lc, w, p, TestRdsInstanceIdentifier)
-	err := processor.Process()
+	err := processor.Process(context.Background())
 	assert.NoError(t, err)
 
 	db.AssertExpectations(t)
