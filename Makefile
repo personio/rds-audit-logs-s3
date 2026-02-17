@@ -15,7 +15,7 @@ venv: requirements.txt
 # Run unit tests of Lamba function code
 .PHONY: test
 test:
-	cd lambda && go test ./... -v -race -count=1 -cover $(PACKAGES) -coverprofile=coverage.out
+	cd lambda && go test ./... -v -race -count=1 -coverprofile=coverage.out
 	cd lambda && go tool cover -func=coverage.out
 
 # Build Lambda function code
