@@ -15,6 +15,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: lambda/go.mod
+          cache-dependency-path: lambda/go.sum
       - name: build
         run: make build
   test:
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: lambda/go.mod
+          cache-dependency-path: lambda/go.sum
       - name: test
         run: make test
   cfn-lint:
