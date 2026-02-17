@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +40,7 @@ func (p *AuditLogParser) ParseEntries(data io.Reader, logFileTimestamp int64) ([
 			return nil, fmt.Errorf("could not parse data")
 		}
 
-		ts, err := time.Parse("20060102 15:04:05", record[0])
+		ts, err := parseTimestamp(record[0])
 		if err != nil {
 			return nil, fmt.Errorf("could not parse time: %w", err)
 		}
@@ -73,4 +74,18 @@ func (p *AuditLogParser) ParseEntries(data io.Reader, logFileTimestamp int64) ([
 	}
 
 	return entries, nil
+}
+
+// parseTimestamp parses a timestamp from an audit log record.
+// It supports two formats:
+// - MariaDB/MySQL RDS: "20060102 15:04:05" (time.Parse layout)
+// - Aurora MySQL: UNIX timestamp in microseconds (e.g., "1720639525123456")
+func parseTimestamp(raw string) (time.Time, error) {
+	if us, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		seconds := us / 1_000_000
+		microseconds := us % 1_000_000
+		return time.Unix(seconds, microseconds*1000).UTC(), nil
+	}
+
+	return time.Parse("20060102 15:04:05", raw)
 }

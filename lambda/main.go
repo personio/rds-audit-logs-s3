@@ -75,7 +75,6 @@ func main() {
 				logcollector.NewAWSHttpClient(sess),
 				c.AwsRegion,
 				c.RdsInstanceIdentifier,
-				"mysql",
 			),
 			s3writer.NewS3Writer(
 				s3manager.NewUploader(sess),

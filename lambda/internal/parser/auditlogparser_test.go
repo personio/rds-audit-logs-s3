@@ -16,7 +16,7 @@ func TestWriteLogEntrySingleLine(t *testing.T) {
 	assert.NoError(t, err)
 
 	assert.Equal(t, entity.NewLogEntryTimestamp(2020, 7, 14, 7), entries[0].Timestamp)
-	assert.Equal(t, logLine + "\n", entries[0].LogLine.String())
+	assert.Equal(t, logLine+"\n", entries[0].LogLine.String())
 	assert.Equal(t, logFileTimestamp, entries[0].LogFileTimestamp)
 }
 
@@ -57,5 +57,42 @@ func TestWriteLogEntryMultiLine(t *testing.T) {
 	assert.Equal(t, logFileTimestamp, entries[0].LogFileTimestamp)
 	assert.Len(t, entries, 3)
 
-	assert.Equal(t, "20200714 12:30:03,ip-172-27-1-97,rdsadmin,localhost,26,161171,QUERY,mysql,'SELECT 1',0" + "\n", entries[2].LogLine.String())
+	assert.Equal(t, "20200714 12:30:03,ip-172-27-1-97,rdsadmin,localhost,26,161171,QUERY,mysql,'SELECT 1',0"+"\n", entries[2].LogLine.String())
+}
+
+func TestWriteLogEntryAuroraSingleLine(t *testing.T) {
+	parser := NewAuditLogParser()
+
+	logFileTimestamp := int64(1720639525000)
+	// Aurora MySQL uses UNIX timestamp in microseconds
+	logLine := "1720639525123456,ip-172-27-1-97,rdsadmin,localhost,26,47141561040897,QUERY,mysql,'SELECT 1',0"
+	entries, err := parser.ParseEntries(strings.NewReader(logLine), logFileTimestamp)
+	assert.NoError(t, err)
+
+	// 1720639525 = 2024-07-10 19:25:25 UTC
+	assert.Equal(t, entity.NewLogEntryTimestamp(2024, 7, 10, 19), entries[0].Timestamp)
+	assert.Equal(t, logLine+"\n", entries[0].LogLine.String())
+	assert.Equal(t, logFileTimestamp, entries[0].LogFileTimestamp)
+}
+
+func TestWriteLogEntryAuroraMultiLine(t *testing.T) {
+	parser := NewAuditLogParser()
+
+	logFileTimestamp := int64(1720639525000)
+	logLine := `1720639525123456,ip-172-27-1-97,rdsadmin,localhost,26,47141561040897,QUERY,mysql,'SELECT 1',0
+1720639525234567,ip-172-27-1-97,admin,10.120.182.212,33303,0,CONNECT,rdslogstest,,0
+1720639525345678,ip-172-27-1-97,admin,10.120.182.212,33303,161152,QUERY,rdslogstest,'select @@version_comment limit 1',0
+1720643125123456,ip-172-27-1-97,rdsadmin,localhost,26,161171,QUERY,mysql,'SELECT 1',0`
+
+	entries, err := parser.ParseEntries(strings.NewReader(logLine), logFileTimestamp)
+	assert.NoError(t, err)
+	assert.Len(t, entries, 2)
+
+	// First group: 2024-07-10 19:xx UTC (hour 19)
+	assert.Equal(t, entity.NewLogEntryTimestamp(2024, 7, 10, 19), entries[0].Timestamp)
+	assert.Equal(t, logFileTimestamp, entries[0].LogFileTimestamp)
+
+	// Second group: 1720643125 = 2024-07-10 20:25:25 UTC (hour 20)
+	assert.Equal(t, entity.NewLogEntryTimestamp(2024, 7, 10, 20), entries[1].Timestamp)
+	assert.Equal(t, "1720643125123456,ip-172-27-1-97,rdsadmin,localhost,26,161171,QUERY,mysql,'SELECT 1',0\n", entries[1].LogLine.String())
 }
