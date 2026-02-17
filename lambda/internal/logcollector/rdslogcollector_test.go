@@ -30,6 +30,11 @@ func (m *mockRdsClient) DescribeDBLogFilesPages(input *rds.DescribeDBLogFilesInp
 	return args.Error(0)
 }
 
+func (m *mockRdsClient) DescribeDBInstances(input *rds.DescribeDBInstancesInput) (*rds.DescribeDBInstancesOutput, error) {
+	args := m.Called(input)
+	return args.Get(0).(*rds.DescribeDBInstancesOutput), args.Error(1)
+}
+
 type mockHttpClient struct {
 	HTTPClient
 	mock.Mock
@@ -69,15 +74,15 @@ func TestFindLogFileNewerThanTimestamp(t *testing.T) {
 		},
 	}
 
-	log, err := findLogFileNewerThanTimestamp(logFiles, 1595253008000)
+	log, err := findLogFileNewerThanTimestamp(logFiles, 1595253008000, mariadbRotatedFilePattern)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1595256406000), log.LastWritten)
 
-	logZero, err := findLogFileNewerThanTimestamp(logFiles, 0)
+	logZero, err := findLogFileNewerThanTimestamp(logFiles, 0, mariadbRotatedFilePattern)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1595253008000), logZero.LastWritten)
 
-	logNonRotated, err := findLogFileNewerThanTimestamp(logFiles, 1595259824000)
+	logNonRotated, err := findLogFileNewerThanTimestamp(logFiles, 1595259824000, mariadbRotatedFilePattern)
 	assert.NoError(t, err)
 	assert.Nil(t, logNonRotated)
 }
@@ -85,7 +90,10 @@ func TestFindLogFileNewerThanTimestamp(t *testing.T) {
 func TestGetLogFiles(t *testing.T) {
 	rdsClient := new(mockRdsClient)
 	httpClient := new(mockHttpClient)
-	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier, "mysql")
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+	collector.dbType = "mysql"
+	collector.logFile = "audit/server_audit.log"
+	collector.rotatedFilePattern = mariadbRotatedFilePattern
 
 	ddlfInput := &rds.DescribeDBLogFilesInput{
 		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
@@ -169,7 +177,10 @@ func TestGetLogFiles(t *testing.T) {
 func TestGetLogFilesWithRetry(t *testing.T) {
 	rdsClient := new(mockRdsClient)
 	httpClient := new(mockHttpClient)
-	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier, "mysql")
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+	collector.dbType = "mysql"
+	collector.logFile = "audit/server_audit.log"
+	collector.rotatedFilePattern = mariadbRotatedFilePattern
 
 	ddlfInput := &rds.DescribeDBLogFilesInput{
 		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
@@ -232,7 +243,10 @@ func TestGetLogFilesWithRetry(t *testing.T) {
 func TestGetLogsZeroTimestamp(t *testing.T) {
 	rdsClient := new(mockRdsClient)
 	httpClient := new(mockHttpClient)
-	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier, "mysql")
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+	collector.dbType = "mysql"
+	collector.logFile = "audit/server_audit.log"
+	collector.rotatedFilePattern = mariadbRotatedFilePattern
 
 	ddlfInput := &rds.DescribeDBLogFilesInput{
 		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
@@ -284,7 +298,10 @@ func TestGetLogsZeroTimestamp(t *testing.T) {
 func TestGetLogsWithTimestamp(t *testing.T) {
 	rdsClient := new(mockRdsClient)
 	httpClient := new(mockHttpClient)
-	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier, "mysql")
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+	collector.dbType = "mysql"
+	collector.logFile = "audit/server_audit.log"
+	collector.rotatedFilePattern = mariadbRotatedFilePattern
 
 	ddlfInput := &rds.DescribeDBLogFilesInput{
 		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
@@ -336,7 +353,10 @@ func TestGetLogsWithTimestamp(t *testing.T) {
 func TestGetLogsWithTimestampRotatedInBetween(t *testing.T) {
 	rdsClient := new(mockRdsClient)
 	httpClient := new(mockHttpClient)
-	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier, "mysql")
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+	collector.dbType = "mysql"
+	collector.logFile = "audit/server_audit.log"
+	collector.rotatedFilePattern = mariadbRotatedFilePattern
 
 	ddlfInput := &rds.DescribeDBLogFilesInput{
 		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
@@ -422,5 +442,204 @@ func TestGetLogsWithTimestampRotatedInBetween(t *testing.T) {
 	assert.Equal(t, int64(1595259824000), currentMarker)
 	assert.Equal(t, logFileData, string(logLinesBytes))
 
+	rdsClient.AssertExpectations(t)
+}
+
+func TestFindLogFileNewerThanTimestampAurora(t *testing.T) {
+	logFiles := []LogFile{
+		{
+			LastWritten: 1705312200000,
+			LogFileName: "audit/audit.log",
+			Size:        901862,
+		},
+		{
+			LastWritten: 1705308600000,
+			LogFileName: "audit/audit.log.0.2024-01-15-08-30.1",
+			Size:        1000159,
+		},
+		{
+			LastWritten: 1705305000000,
+			LogFileName: "audit/audit.log.1.2024-01-15-07-30.1",
+			Size:        1000011,
+		},
+	}
+
+	log, err := findLogFileNewerThanTimestamp(logFiles, 1705305000000, auroraRotatedFilePattern)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1705308600000), log.LastWritten)
+
+	logZero, err := findLogFileNewerThanTimestamp(logFiles, 0, auroraRotatedFilePattern)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(1705305000000), logZero.LastWritten)
+
+	logNonRotated, err := findLogFileNewerThanTimestamp(logFiles, 1705308600000, auroraRotatedFilePattern)
+	assert.NoError(t, err)
+	assert.Nil(t, logNonRotated)
+}
+
+func TestSetRdsInstanceDBTypeMySQL(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+
+	instance := &rds.DBInstance{
+		Engine: aws.String("mysql"),
+	}
+	err := collector.setRdsInstanceDBType(instance)
+	assert.NoError(t, err)
+	assert.Equal(t, "mysql", collector.dbType)
+	assert.Equal(t, "audit/server_audit.log", collector.logFile)
+	assert.Equal(t, mariadbRotatedFilePattern, collector.rotatedFilePattern)
+}
+
+func TestSetRdsInstanceDBTypeMariaDB(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+
+	instance := &rds.DBInstance{
+		Engine: aws.String("mariadb"),
+	}
+	err := collector.setRdsInstanceDBType(instance)
+	assert.NoError(t, err)
+	assert.Equal(t, "mysql", collector.dbType)
+	assert.Equal(t, "audit/server_audit.log", collector.logFile)
+	assert.Equal(t, mariadbRotatedFilePattern, collector.rotatedFilePattern)
+}
+
+func TestSetRdsInstanceDBTypeAuroraMySQL(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+
+	instance := &rds.DBInstance{
+		Engine: aws.String("aurora-mysql"),
+	}
+	err := collector.setRdsInstanceDBType(instance)
+	assert.NoError(t, err)
+	assert.Equal(t, "aurora-mysql", collector.dbType)
+	assert.Equal(t, "audit/audit.log", collector.logFile)
+	assert.Equal(t, auroraRotatedFilePattern, collector.rotatedFilePattern)
+}
+
+func TestSetRdsInstanceDBTypeUnsupported(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+
+	instance := &rds.DBInstance{
+		Engine: aws.String("postgres"),
+	}
+	err := collector.setRdsInstanceDBType(instance)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported engine postgres")
+}
+
+func TestSetRdsInstanceDBTypeNilEngine(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+
+	instance := &rds.DBInstance{
+		Engine: nil,
+	}
+	err := collector.setRdsInstanceDBType(instance)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "engine is nil")
+}
+
+func TestValidateAndPrepareRDSInstanceAuroraMySQL(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+
+	dbiInput := &rds.DescribeDBInstancesInput{
+		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
+		MaxRecords:           aws.Int64(20),
+	}
+	dbiOutput := &rds.DescribeDBInstancesOutput{
+		DBInstances: []*rds.DBInstance{
+			{
+				Engine: aws.String("aurora-mysql"),
+			},
+		},
+	}
+	rdsClient.On("DescribeDBInstances", dbiInput).Return(dbiOutput, nil)
+
+	err := collector.ValidateAndPrepareRDSInstance()
+	assert.NoError(t, err)
+	assert.Equal(t, "aurora-mysql", collector.dbType)
+	assert.Equal(t, "audit/audit.log", collector.logFile)
+	assert.Equal(t, auroraRotatedFilePattern, collector.rotatedFilePattern)
+
+	rdsClient.AssertExpectations(t)
+}
+
+func TestGetLogFilesAurora(t *testing.T) {
+	rdsClient := new(mockRdsClient)
+	httpClient := new(mockHttpClient)
+	collector := NewRdsLogCollector(rdsClient, httpClient, "eu-central-1", TestRdsInstanceIdentifier)
+	collector.dbType = "aurora-mysql"
+	collector.logFile = "audit/audit.log"
+	collector.rotatedFilePattern = auroraRotatedFilePattern
+
+	ddlfInput := &rds.DescribeDBLogFilesInput{
+		DBInstanceIdentifier: aws.String(TestRdsInstanceIdentifier),
+	}
+	ddlfOutput := &rds.DescribeDBLogFilesOutput{
+		DescribeDBLogFiles: []*rds.DescribeDBLogFilesDetails{
+			{
+				LastWritten: aws.Int64(1705312200000),
+				LogFileName: aws.String("audit/audit.log"),
+				Size:        aws.Int64(901862),
+			},
+			{
+				LastWritten: aws.Int64(1705308600000),
+				LogFileName: aws.String("audit/audit.log.0.2024-01-15-08-30.1"),
+				Size:        aws.Int64(1000159),
+			},
+			{
+				LastWritten: aws.Int64(1705305000000),
+				LogFileName: aws.String("audit/audit.log.1.2024-01-15-07-30.1"),
+				Size:        aws.Int64(1000011),
+			},
+			{
+				LastWritten: aws.Int64(1705261400000),
+				LogFileName: aws.String("error/mysql-error-running.log"),
+				Size:        aws.Int64(228),
+			},
+		},
+		Marker: nil,
+	}
+	rdsClient.On("DescribeDBLogFilesPages", ddlfInput, mock.AnythingOfType("func(*rds.DescribeDBLogFilesOutput, bool) bool")).Return(nil).Run(func(args mock.Arguments) {
+		cb := args.Get(1).(func(*rds.DescribeDBLogFilesOutput, bool) bool)
+		cb(ddlfOutput, true)
+	})
+
+	logFiles, err := collector.getLogFiles(maxRetries)
+	assert.NoError(t, err)
+
+	expectedLogfiles := []LogFile{
+		{
+			Size:            901862,
+			LogFileName:     "audit/audit.log",
+			LastWritten:     1705312200000,
+			LastWrittenTime: time.Unix(1705312200000/1000, 0),
+		},
+		{
+			Size:            1000159,
+			LogFileName:     "audit/audit.log.0.2024-01-15-08-30.1",
+			LastWritten:     1705308600000,
+			LastWrittenTime: time.Unix(1705308600000/1000, 0),
+		},
+		{
+			Size:            1000011,
+			LogFileName:     "audit/audit.log.1.2024-01-15-07-30.1",
+			LastWritten:     1705305000000,
+			LastWrittenTime: time.Unix(1705305000000/1000, 0),
+		},
+	}
+
+	assert.Equal(t, expectedLogfiles, logFiles)
 	rdsClient.AssertExpectations(t)
 }

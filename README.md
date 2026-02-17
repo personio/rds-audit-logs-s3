@@ -2,7 +2,7 @@
 
 Serverless application to ingest RDS audit logs from RDS to S3.
 
-Supports **MySQL** and **MariaDB** RDS instances.
+Supports **MySQL**, **MariaDB** RDS instances and **Aurora MySQL** instances.
 
 This application uses the following AWS resources:
 * DynamoDB for storing timestamps (encrypted at rest with SSE)
@@ -41,9 +41,21 @@ The ingestion process is as follows:
 
 ## Database setup
 
+### MySQL / MariaDB RDS
+
 Make sure to enable audit logs in the RDS instance as described in [https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.MySQL.Options.AuditPlugin.html](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.MySQL.Options.AuditPlugin.html).
 Also ensure to keep enough rotations of the audit logs to allow the Lambda function to get all logs which were written during the interval the Lambda function is invoked.
 Use the options `SERVER_AUDIT_FILE_ROTATE_SIZE` & `SERVER_AUDIT_FILE_ROTATIONS` to configure this.
+
+### Aurora MySQL
+
+Enable the Advanced Auditing feature by setting the following DB cluster parameter group options:
+* `server_audit_logging` = `1`
+* `server_audit_events` = `CONNECT,QUERY,QUERY_DCL,QUERY_DDL,QUERY_DML,TABLE` (adjust as needed)
+
+See the [Aurora MySQL Advanced Auditing documentation](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/AuroraMySQL.Auditing.html) for details.
+
+Note: Provide the **DB instance identifier** (not the cluster identifier) as the `RdsInstanceIdentifier` parameter. The engine type is automatically detected at runtime via `DescribeDBInstances`.
 
 ## Example setup using Terraform
 

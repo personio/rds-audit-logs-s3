@@ -18,7 +18,12 @@ import (
 
 const maxRetries = 5
 
-var rotatedFilePattern = regexp.MustCompile(`\.log\.\d+$`)
+var (
+	// MariaDB/MySQL RDS: audit/server_audit.log.1, audit/server_audit.log.2, etc.
+	mariadbRotatedFilePattern = regexp.MustCompile(`\.log\.\d+$`)
+	// Aurora MySQL: audit/audit.log.0.2024-01-15-08-30.1, etc.
+	auroraRotatedFilePattern = regexp.MustCompile(`\.log\.\d+\.\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.\d+$`)
+)
 
 // LogFile wraps the returned structure from AWS
 // "Size": 2196,
@@ -36,8 +41,8 @@ func (l *LogFile) String() string {
 	return fmt.Sprintf("%-35s (date: %s, size: %d)", l.LogFileName, l.LastWrittenTime, l.Size)
 }
 
-func (l *LogFile) IsRotatedFile() bool {
-	return rotatedFilePattern.MatchString(l.LogFileName)
+func (l *LogFile) IsRotatedFile(pattern *regexp.Regexp) bool {
+	return pattern.MatchString(l.LogFileName)
 }
 
 // RdsLogCollector contains handles to the provided LogCollectorOptions + aws.RDS struct
@@ -49,15 +54,14 @@ type RdsLogCollector struct {
 	dbType             string
 	logType            string
 	logFile            string
+	rotatedFilePattern *regexp.Regexp
 }
 
-func NewRdsLogCollector(api rdsiface.RDSAPI, httpClient HTTPClient, region string, rdsInstanceIdentifier string, dbType string) *RdsLogCollector {
+func NewRdsLogCollector(api rdsiface.RDSAPI, httpClient HTTPClient, region string, rdsInstanceIdentifier string) *RdsLogCollector {
 	return &RdsLogCollector{
 		rds:                api,
 		region:             region,
 		httpClient:         httpClient,
-		dbType:             dbType,
-		logFile:            "audit/server_audit.log",
 		instanceIdentifier: rdsInstanceIdentifier,
 	}
 }
@@ -169,17 +173,19 @@ func (c *RdsLogCollector) setRdsInstanceDBType(instance *rds.DBInstance) error {
 	}
 	engine := *instance.Engine
 
-	var dbType string
 	switch engine {
 	case "mysql", "mariadb":
-		dbType = "mysql"
-	case "postgres":
-		dbType = "postgres"
+		c.dbType = "mysql"
+		c.logFile = "audit/server_audit.log"
+		c.rotatedFilePattern = mariadbRotatedFilePattern
+	case "aurora-mysql":
+		c.dbType = "aurora-mysql"
+		c.logFile = "audit/audit.log"
+		c.rotatedFilePattern = auroraRotatedFilePattern
 	default:
 		return fmt.Errorf("unsupported engine %s", engine)
 	}
 
-	c.dbType = dbType
 	return nil
 }
 
@@ -189,7 +195,7 @@ func (c *RdsLogCollector) getCurrentLogFileNewerThanTimestamp(logFileTimestamp i
 		return nil, fmt.Errorf("cannot get log files: %w", err)
 	}
 
-	return findLogFileNewerThanTimestamp(logFiles, logFileTimestamp)
+	return findLogFileNewerThanTimestamp(logFiles, logFileTimestamp, c.rotatedFilePattern)
 }
 
 // getLogFiles returns a list of all log files based on the LogCollectorOptions.LogFile pattern
@@ -236,11 +242,11 @@ func (c *RdsLogCollector) getLogFiles(retries int) ([]LogFile, error) {
 	return matchingLogFiles, nil
 }
 
-func findLogFileNewerThanTimestamp(logFiles []LogFile, finishedLogFileTimestamp int64) (*LogFile, error) {
+func findLogFileNewerThanTimestamp(logFiles []LogFile, finishedLogFileTimestamp int64, rotatedFilePattern *regexp.Regexp) (*LogFile, error) {
 	sort.SliceStable(logFiles, func(i, j int) bool { return logFiles[i].LastWritten < logFiles[j].LastWritten })
 
 	for _, l := range logFiles {
-		if l.LastWritten > finishedLogFileTimestamp && l.IsRotatedFile() {
+		if l.LastWritten > finishedLogFileTimestamp && l.IsRotatedFile(rotatedFilePattern) {
 			return &l, nil
 		}
 	}
